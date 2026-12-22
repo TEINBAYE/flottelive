@@ -1,0 +1,204 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title style="color: blue;">FlotteLive – Réservation et géolocalisation de voitures en temps réel</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+:root{--bg:#f3f4f0;--card:#fff;--ink:#1b2128;--mute:#677079;--line:#dfe2db;--land:#e3e9e2;--water:#b9d3e2;--road:#fff;
+--free:#1e9e6a;--rent:#3b3fd8;--maint:#d98a00;--danger:#c93b3b}
+@media (prefers-color-scheme:dark){:root{--bg:#12171d;--card:#1b222b;--ink:#eef1f4;--mute:#97a1ac;--line:#2b3440;--land:#1f2a35;--water:#1d3a4f;--road:#2f3b49;--free:#3ac790;--rent:#8b8ffb;--maint:#f0a830;--danger:#ef6b6b}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:system-ui,sans-serif;font-size:15px;line-height:1.4}
+header{display:flex;justify-content:space-between;align-items:center;padding:14px 16px 6px;max-width:960px;margin:auto}
+h1{font-size:22px;font-weight:800;margin:0}
+.live{font-size:12px;color:var(--mute);display:flex;align-items:center;gap:6px}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--free);animation:p 1.6s infinite}
+@keyframes p{50%{opacity:.25}}
+nav{display:flex;gap:6px;padding:8px 16px;max-width:960px;margin:auto}
+nav button{flex:1;padding:10px;border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:10px;font:inherit;font-weight:600;cursor:pointer}
+nav button[aria-selected=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+main{max-width:960px;margin:auto;padding:0 16px 24px}
+.grid{display:grid;gap:12px;grid-template-columns:1fr}
+@media(min-width:800px){.grid{grid-template-columns:1.5fr 1fr}}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px}
+.map{width:100%;aspect-ratio:1/1;display:block;border-radius:10px;background:var(--land)}
+.row{display:flex;align-items:center;gap:10px;padding:10px;border-radius:10px;cursor:pointer;border:1px solid transparent}
+.row[aria-current=true]{border-color:var(--ink)}
+.thumb{width:64px;height:44px;object-fit:cover;border-radius:8px;background:var(--line);flex:none}
+.photo{width:100%;max-height:200px;object-fit:cover;border-radius:10px;margin-top:10px;background:var(--line)}
+.badge{font-size:12px;font-weight:600;padding:2px 8px;border-radius:99px;color:#fff;white-space:nowrap}
+.free{background:var(--free)}.rent{background:var(--rent)}.maint{background:var(--maint)}.done{background:var(--mute)}
+.grow{flex:1;min-width:0}.mute{color:var(--mute);font-size:13px}
+.detail{margin-top:10px;display:grid;grid-template-columns:1fr 1fr;gap:6px 12px;font-size:14px}
+.detail b{display:block;font-size:12px;color:var(--mute);font-weight:400}
+button.act{padding:10px 14px;border-radius:10px;border:0;background:var(--rent);color:#fff;font:inherit;font-weight:600;cursor:pointer}
+button.act:disabled{opacity:.4;cursor:not-allowed}
+button.ghost{padding:6px 10px;border-radius:8px;border:1px solid var(--line);background:none;color:var(--danger);font:inherit;cursor:pointer}
+label{display:block;font-size:13px;color:var(--mute);margin:10px 0 4px}
+input,select{width:100%;padding:10px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--ink);font:inherit}
+.msg{margin-top:10px;font-size:14px;min-height:20px}.err{color:var(--danger)}.ok{color:var(--free)}
+.hidden{display:none}
+.ring{animation:p 1.6s infinite}
+</style>
+</head>
+<body>
+<header><h1>FlotteLive</h1><div class="live"><span class="dot"></span><span id="clock">géolocalisation de voiture en temps réel</span></div></header>
+<nav>
+<button aria-selected="true" data-tab="map">Carte</button>
+<button aria-selected="false" data-tab="book">Réserver</button>
+<button aria-selected="false" data-tab="list">Réservations</button>
+</nav>
+<main>
+<section id="map-tab" class="grid">
+<div class="card"><svg id="map" class="map" viewBox="0 0 100 100"></svg>
+<div class="mute" style="margin-top:6px ;color: blue">Positions simulées, mises à jour chaque seconde. Touchez une voiture pour voir le détail.</div></div>
+<div class="card">CLIQUER SUR CHAQUE VOITURE POUR VOIR SES INFORMATIONS ET CHOISIR VOTRE RESERAVTION POUR POUVOIR LOCALISER EN TEMPS REEL.<div id="infos"></div><div id="detail"></div></div>
+</section>
+
+<section id="book-tab" class="card hidden">
+<label for="f-car">Voiture</label><select id="f-car"></select>
+<label for="f-name">Nom du client</label><input id="f-name" placeholder="">
+<label for="f-start">Début</label><input id="f-start" type="datetime-local">
+<label for="f-end">Fin</label><input id="f-end" type="datetime-local">
+<div style="margin-top:14px"><button class="act" id="f-go">Confirmer la réservation</button></div>
+<div id="f-msg" class="msg"></div>
+</section>
+
+<section id="list-tab" class="card hidden"><div id="res"></div></section>
+</main>
+<script>
+(function(){
+const P0={lat:48.90,lng:2.26},KLAT=-0.0008,KLNG=0.0012;
+
+const cars=[
+{id:"c1",name:"Renault Clio",plate:"AB-123-CD",img:"renault.jpg",x:22,y:30,hd:40,sp:0,fuel:82},
+{id:"c2",name:"Peugeot 208",plate:"EF-456-GH",img:"peugeot.jpg",x:60,y:25,hd:130,sp:0,fuel:64},
+{id:"c3",name:"Tesla Model 3",plate:"IJ-789-KL",img:"tesla.jpg",x:45,y:55,hd:200,sp:0,fuel:91,ev:1},
+{id:"c4",name:"Citroën C3",plate:"MN-012-OP",img:"citroen.jpg",x:75,y:68,hd:300,sp:0,fuel:47},
+{id:"c5",name:"Toyota Yaris",plate:"QR-345-ST",img:"toyota.jpg",x:30,y:78,hd:10,sp:0,fuel:70},
+{id:"c6",name:"Fiat 500e",plate:"UV-678-WX",img:"fiat.jpg",x:85,y:40,hd:90,sp:0,fuel:35,ev:1,maint:1}
+];
+cars.forEach(c=>c.trail=[[c.x,c.y]]);
+const H=3600e3,now=()=>Date.now();
+let res=[
+{id:1,car:"c2",name:"TEINBAYE",s:now()-H,e:now()+2*H},
+{id:2,car:"c4",name:"MAGLOIRE",s:now()-0.5*H,e:now()+3*H},
+{id:3,car:"c1",name:"IRDEO",s:now()+5*H,e:now()+9*H}
+];
+let nid=4,sel=null;
+const $=s=>document.querySelector(s);
+const status=c=>c.maint?"maint":res.some(r=>r.car===c.id&&r.s<=now()&&now()<r.e)?"rent":"free";
+const lbl={free:"Disponible",rent:"En location",maint:"Maintenance"};
+const fmt=t=>new Date(t).toLocaleString("fr-FR",{day:"2-digit",month:"short",hour:"2-digit",minute:"2-digit"});
+const loc=t=>{const d=new Date(t-new Date(t).getTimezoneOffset()*6e4);return d.toISOString().slice(0,16)};
+const esc=s=>String(s).replace(/[&<>"]/g,m=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[m]));
+const col=s=>({free:"var(--free)",rent:"var(--rent)",maint:"var(--maint)"}[s]);
+const hide="this.style.visibility='hidden'";
+
+function drawMap(){
+let h=`<rect width="100" height="100" fill="var(--land)"/>
+<path d="M0 62 C20 50 30 75 50 60 S80 45 100 58 L100 68 C80 56 62 72 50 68 S20 60 0 72Z" fill="var(--water)"/>
+<g stroke="var(--road)" stroke-width="1.6" fill="none" stroke-linecap="round">
+<path d="M0 20H100M0 45H100M0 88H100M15 0V100M50 0V100M82 0V100"/><path d="M0 100L100 0" stroke-width="1"/></g>`;
+cars.forEach(c=>{
+const s=status(c),on=sel===c.id;
+if(c.trail.length>1)h+=`<polyline points="${c.trail.map(p=>p.join(",")).join(" ")}" fill="none" stroke="${col(s)}" stroke-width=".6" opacity=".6"/>`;
+h+=`<g data-id="${c.id}" style="cursor:pointer">
+${s==="rent"?`<circle class="ring" cx="${c.x}" cy="${c.y}" r="4.5" fill="${col(s)}" opacity=".25"/>`:""}
+<circle cx="${c.x}" cy="${c.y}" r="${on?3.2:2.4}" fill="${col(s)}" stroke="var(--card)" stroke-width=".8"/>
+<text x="${c.x}" y="${c.y-4.5}" font-size="3" text-anchor="middle" font-weight="600" fill="var(--ink)">${esc(c.name.split(" ")[0])}</text></g>`;
+});
+$("#map").innerHTML=h;
+}
+$("#map").addEventListener("pointerdown",e=>{
+  const g=e.target.closest("g[data-id]");
+  if(!g)return;
+  sel=g.dataset.id;
+  const c=cars.find(c=>c.id===sel);
+  $("#detail").innerHTML=`<h3>${esc(c.name)}</h3>
+    <img src="${c.img}" alt="${esc(c.name)}" style="width:100%;max-width:250px">
+    <p>Plaque : ${esc(c.plate)}<br>
+    État : ${lbl[status(c)]}<br>
+    ${c.ev?"Batterie":"Carburant"} : ${Math.round(c.fuel)} %<br>
+    Vitesse : ${Math.round(c.sp)} km/h</p>`;
+  drawMap();
+});
+function drawMap(){
+let h=`<rect width="100" height="100" fill="var(--land)"/>
+<path d="M0 62 C20 50 30 75 50 60 S80 45 100 58 L100 68 C80 56 62 72 50 68 S20 60 0 72Z" fill="var(--water)"/>
+<g stroke="var(--road)" stroke-width="1.6" fill="none" stroke-linecap="round">
+<path d="M0 20H100M0 45H100M0 88H100M15 0V100M50 0V100M82 0V100"/><path d="M0 100L100 0" stroke-width="1"/></g>`;
+cars.forEach(c=>{
+const s=status(c),on=sel===c.id,r=on?6:4.5;
+if(c.trail.length>1)h+=`<polyline points="${c.trail.map(p=>p.join(",")).join(" ")}" fill="none" stroke="${col(s)}" stroke-width=".6" opacity=".6"/>`;
+h+=`<g data-id="${c.id}" style="cursor:pointer">
+<clipPath id="clip-${c.id}"><circle cx="${c.x}" cy="${c.y}" r="${r}"/></clipPath>
+${s==="rent"?`<circle class="ring" cx="${c.x}" cy="${c.y}" r="${r+3}" fill="${col(s)}" opacity=".25"/>`:""}
+<circle cx="${c.x}" cy="${c.y}" r="${r+.9}" fill="${col(s)}"/>
+<image href="${c.img}" x="${c.x-r}" y="${c.y-r}" width="${r*2}" height="${r*2}" preserveAspectRatio="xMidYMid slice" clip-path="url(#clip-${c.id})"/>
+<text x="${c.x}" y="${c.y-r-2}" font-size="3" text-anchor="middle" font-weight="600" fill="var(--ink)">${esc(c.name.split(" ")[0])}</text></g>`;
+});
+$("#map").innerHTML=h;
+}
+
+function drawRes(){
+const L=res.slice().sort((a,b)=>a.s-b.s);
+$("#res").innerHTML=L.length?L.map(r=>{const c=cars.find(x=>x.id===r.car),n=now();
+const st=r.e<=n?["done","Terminée"]:r.s<=n?["rent","En cours"]:["free","À venir"];
+return `<div class="row" style="cursor:default">
+<img class="thumb" src="${c.img}" alt="" onerror="${hide}">
+<div class="grow"><b>${esc(c.name)}</b> <span class="badge ${st[0]}">${st[1]}</span>
+<div class="mute">${esc(r.name)} · ${fmt(r.s)} → ${fmt(r.e)}</div></div>
+${st[0]==="done"?"":`<button class="ghost" data-cancel="${r.id}">Annuler</button>`}</div>`}).join(""):`<p class="mute">Aucune réservation. Ouvrez l’onglet Réserver pour en créer une.</p>`;
+}
+
+function tick(){
+cars.forEach(c=>{
+if(status(c)==="rent"){
+c.hd+=(Math.random()-.5)*30;c.sp=Math.max(15,Math.min(55,(c.sp||30)+(Math.random()-.5)*10));
+const k=c.sp/3600*1.2,r=c.hd*Math.PI/180;
+let nx=c.x+Math.cos(r)*k*4,ny=c.y+Math.sin(r)*k*4;
+if(nx<5||nx>95){c.hd=180-c.hd;nx=Math.max(5,Math.min(95,nx))}
+if(ny<5||ny>95){c.hd=-c.hd;ny=Math.max(5,Math.min(95,ny))}
+c.x=nx;c.y=ny;c.trail.push([+nx.toFixed(1),+ny.toFixed(1)]);if(c.trail.length>25)c.trail.shift();
+c.fuel=Math.max(5,c.fuel-.01);
+}else c.sp=0;
+});
+$("#clock").textContent="En direct · "+new Date().toLocaleTimeString("fr-FR");
+drawMap();drawList();if(!$("#list-tab").classList.contains("hidden"))drawRes();
+}
+
+function tab(t){
+document.querySelectorAll("nav button").forEach(b=>b.setAttribute("aria-selected",b.dataset.tab===t));
+["map","book","list"].forEach(x=>$("#"+x+"-tab").classList.toggle("hidden",x!==t));
+if(t==="list")drawRes();
+}
+document.querySelectorAll("nav button").forEach(b=>b.onclick=()=>tab(b.dataset.tab));
+document.addEventListener("click",e=>{
+const g=e.target.closest("[data-id]");if(g){sel=g.dataset.id;drawMap();drawList();return}
+const c=e.target.closest("[data-cancel]");if(c){res=res.filter(r=>r.id!==+c.dataset.cancel);drawRes();drawList()}
+});
+
+$("#f-car").innerHTML=cars.map(c=>`<option value="${c.id}" ${c.maint?"disabled":""}>${esc(c.name)} (${c.plate})${c.maint?" – maintenance":""}</option>`).join("");
+$("#f-start").value=loc(now());$("#f-end").value=loc(now()+2*H);
+
+$("#f-go").onclick=()=>{
+const m=$("#f-msg"),car=$("#f-car").value,name=$("#f-name").value.trim(),
+s=new Date($("#f-start").value).getTime(),e=new Date($("#f-end").value).getTime();
+const bad=t=>{m.className="msg err";m.textContent=t};
+if(!name)return bad("Saisissez le nom du client.");
+if(isNaN(s)||isNaN(e)||e<=s)return bad("La fin doit être après le début.");
+const k=res.find(r=>r.car===car&&s<r.e&&e>r.s);
+if(k)return bad(`Cette voiture est déjà réservée du ${fmt(k.s)} au ${fmt(k.e)}. Choisissez un autre créneau ou une autre voiture.`);
+res.push({id:nid++,car,name,s:Math.min(s,now()+(s<=now()+60000?0:s)),e});
+m.className="msg ok";m.textContent="Réservation confirmée.";$("#f-name").value="";
+sel=car;drawList();
+};
+
+
+tick();setInterval(tick,1000);
+})();
+</script>
+</body>
+</html>
